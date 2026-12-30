@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Bat — Ascenso Sin Censura</title>
+<style>
+:root{color-scheme:dark;--bg:#090c0c;--panel:#111615;--line:#27332e;--accent:#b6f99b;--muted:#a1ada7}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#1b2b22,transparent 65%),var(--bg);color:#eaf1eb;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:28px 20px 36px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:12px}header small{font:12px monospace;letter-spacing:2px;color:var(--accent)}header h1{font-size:clamp(24px,4vw,36px);line-height:1;margin:7px 0}.version{font:12px monospace;color:var(--muted)}
+.studio{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:22px;align-items:start}.preview{display:grid;place-items:center;background:#080b0a;border:1px solid var(--line);border-radius:16px;padding:12px}.preview canvas{width:min(100%,calc((100vh - 175px)*.5625));max-width:540px;min-width:0;height:auto;display:block;border-radius:8px;aspect-ratio:9/16}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}.panel h2{margin:0 0 16px;font-size:19px}.controls{display:grid;gap:17px}label{display:block;color:#dce7dc;font-size:13px;font-weight:600}select,input,button{font:inherit}select,input[type=range]{width:100%;margin-top:7px}select,button{background:#1b231f;color:#eaf1eb;border:1px solid #35443b;border-radius:8px;padding:10px 12px}input[type=range]{accent-color:var(--accent)}button{cursor:pointer;font-weight:600}button:hover:not(:disabled){border-color:var(--accent)}button:disabled,select:disabled,input:disabled{opacity:.5;cursor:not-allowed}button.primary{background:var(--accent);color:#10170f;border-color:transparent}.row{display:flex;gap:9px}.row button{flex:1}.check{display:flex;align-items:center;gap:9px;font-weight:400}.check input{accent-color:var(--accent);height:17px;width:17px}.note{font-size:13px;color:var(--muted);margin:0}#status{min-height:40px;color:var(--accent);font-size:13px;margin:0}details{border-top:1px solid var(--line);padding-top:15px}summary{cursor:pointer;color:#dce7dc}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#090e0b;padding:12px;border-radius:8px;color:#c1e9aa;font-size:11px}footer{margin-top:20px;color:var(--muted);font:11px monospace}
+@media(max-width:720px){main{padding:18px 12px}.studio{grid-template-columns:1fr}.preview canvas{width:100%;max-width:380px}.panel{padding:16px}}
+</style>
+</head>
+<body><main>
+<header><div><small>ASCENSO SIN CENSURA / CREATIVE CODING</small><h1>Neon Bat</h1></div><span class="version">001 / v2.0</span></header>
+<div class="studio"><section class="preview" aria-label="Vista previa del vídeo vertical"><canvas id="scene" width="1080" height="1920" aria-label="Animación de un murciélago de neón con código"></canvas></section>
+<section class="panel"><h2>Estudio de animación</h2><div class="controls">
+<label>Paleta<select id="palette"><option value="acid">Acid forest — verde y lila</option><option value="lunar">Lunar — violeta y rosa</option><option value="ember">Ember — coral y amarillo</option></select></label>
+<label>Velocidad <span id="speedValue">1,0×</span><input id="speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+<label class="check"><input id="showCode" type="checkbox" checked> Mostrar código real en el vídeo</label>
+<div class="row"><button id="restart">↻ Reiniciar</button><button id="pause">Pausar</button></div>
+<button class="primary" id="record">Grabar vídeo · 15 s</button>
+<p class="note">Vídeo vertical 1080 × 1920, sin audio. El navegador elige WebM o MP4 según compatibilidad. Mantén esta pestaña visible durante la grabación.</p>
+<p id="status" role="status" aria-live="polite">Listo para crear.</p>
+<details><summary>Ver código de movimiento</summary><pre id="snippet"></pre></details>
+</div></section></div><footer>GENERATIVE ART · CANVAS 2D · JAVASCRIPT · 100% PROCEDURAL</footer>
+</main>
+<script>
+'use strict';
+const canvas = document.querySelector('#scene');
+const ctx = canvas.getContext('2d', {alpha:false});
+const W = 540, H = 960;
+const TAU = Math.PI * 2;
+const palettes = {
+ acid: {a:'#b6ff92', b:'#b29aff', c:'#56f3c1', bg:'#080d0c', glow:'#24412c'},
+ lunar:{a:'#eeb1ff', b:'#a18cff', c:'#ff85c8', bg:'#100919', glow:'#3d2049'},
+ ember:{a:'#ffd28d', b:'#ff829b', c:'#ffdf70', bg:'#140c0a', glow:'#542d20'}
+};
+const ui = Object.fromEntries(['palette','speed','speedValue','showCode','restart','pause','record','status','snippet'].map(id=>[id,document.getElementById(id)]));
+let elapsed = 0, last = null, paused = false, recording = false;
+let recorder = null, recordStarted = 0;
+let downloadedURL = null;
+
+// Seeded randomness makes the same particle field on every reload.
+function random(seed) {
+ let n = seed >>> 0;
+ return () => { n = (Math.imul(1664525,n)+1013904223)>>>0; return n/4294967296; };
+}
+const rng = random(77);
+const motes = Array.from({length:260},()=>({
+ angle:rng()*TAU, radius:40+rng()*245, speed:.07+rng()*.16,
+ phase:rng()*TAU, size:.4+rng()*1.8, depth:rng()
+}));
+
+// This is the actual function displayed in the animated code panel.
+function pose(t) {
+  const phase = t * 5.2;
+  const flap = Math.sin(phase);
+  const spread = 0.79 + 0.17 * flap;
+  const lift = -41 * flap;
+  const float = 12 * Math.sin(t * 1.8);
+  const tilt = 0.055 * Math.sin(t * 1.3);
+  return { spread, lift, float, tilt };
+}
+const sourceLines = pose.toString().split('\n');
+ui.snippet.textContent = pose.toString();
+
+function line(x1,y1,x2,y2,color,width=1) {
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+ ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+}
+function text(str,x,y,size,color,weight=400,font='monospace') {
+ ctx.font=weight+' '+size+'px '+font;ctx.fillStyle=color;ctx.fillText(str,x,y);
+}
+function round(x,y,w,h,r,fill,stroke) {
+ ctx.beginPath();ctx.roundRect(x,y,w,h,r);
+ if(fill){ctx.fillStyle=fill;ctx.fill();}
+ if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}
+}
+function ring(x,y,r,color,dash=[]) {
+ ctx.beginPath();ctx.setLineDash(dash);ctx.arc(x,y,r,0,TAU);
+ ctx.strokeStyle=color;ctx.lineWidth=.85;ctx.stroke();ctx.setLineDash([]);
+}
+function wing(side,p,c,trail=false) {
+ ctx.save();ctx.scale(side*p.spread,1);
+ // Membrane silhouette, made entirely with Bézier and quadratic curves.
+ const shape = new Path2D();
+ shape.moveTo(12,-5);
+ shape.bezierCurveTo(62,-65+p.lift*.2,119,-114+p.lift*.65,239,-111+p.lift);
+ shape.quadraticCurveTo(202,-57+p.lift*.8,210,29+p.lift*.65);
+ shape.quadraticCurveTo(159,-18+p.lift*.45,143,69+p.lift*.45);
+ shape.quadraticCurveTo(100,27+p.lift*.2,75,94+p.lift*.15);
+ shape.quadraticCurveTo(43,54,13,31);shape.closePath();
+ const grad=ctx.createLinearGradient(0,-95,210,100);
+ grad.addColorStop(0,c.b+'55');grad.addColorStop(.4,c.glow);grad.addColorStop(1,c.bg);
+ ctx.fillStyle=grad;ctx.fill(shape);
+ ctx.shadowColor=c.a;ctx.shadowBlur=trail?0:15;ctx.strokeStyle=c.a;ctx.lineWidth=2;ctx.stroke(shape);
+ ctx.shadowBlur=0;ctx.strokeStyle=c.b+'ab';ctx.lineWidth=1.1;
+ // Wing bones connect the shoulder to the four membrane tips.
+ const tips=[[239,-111+p.lift],[210,29+p.lift*.65],[143,69+p.lift*.45],[75,94+p.lift*.15]];
+ for (const [x,y] of tips) {
+   ctx.beginPath();ctx.moveTo(15,9);
+   ctx.bezierCurveTo(x*.28,-30+p.lift*.1,x*.67,y*.82,x,y);ctx.stroke();
+ }
+ ctx.strokeStyle=c.a+'55';ctx.lineWidth=.65;
+ for(let i=0;i<tips.length-1;i++){
+   const [x,y]=tips[i], [nx,ny]=tips[i+1];
+   ctx.beginPath();ctx.moveTo(x*.74,y*.74);
+   ctx.quadraticCurveTo((x+nx)*.39,(y+ny)*.17,nx*.78,ny*.78);ctx.stroke();
+ }
+ ctx.restore();
+}
+function bat(t,c,cx,cy) {
+ const p=pose(t);
+ ctx.save();ctx.translate(cx,cy+p.float);ctx.rotate(p.tilt);
+ // Three faint afterimages emphasize motion without a video asset.
+ for(let i=3;i>=1;i--){
+   ctx.save();ctx.globalAlpha=.065/i;ctx.translate(0,i*8);
+   const trail=pose(t-i*.075);wing(-1,trail,c,true);wing(1,trail,c,true);ctx.restore();
+ }
+ wing(-1,p,c);wing(1,p,c);
+ const body=new Path2D();
+ body.moveTo(-20,-14);body.quadraticCurveTo(-25,-38,-18,-58);
+ body.lineTo(-5,-33);body.quadraticCurveTo(0,-36,5,-33);
+ body.lineTo(18,-58);body.quadraticCurveTo(25,-38,20,-14);
+ body.bezierCurveTo(30,8,24,44,0,63);
+ body.bezierCurveTo(-24,44,-30,8,-20,-14);body.closePath();
+ const g=ctx.createLinearGradient(0,-55,0,65);g.addColorStop(0,c.b+'b0');g.addColorStop(.55,c.glow);g.addColorStop(1,c.bg);
+ ctx.fillStyle=g;ctx.fill(body);ctx.shadowColor=c.b;ctx.shadowBlur=15;
+ ctx.strokeStyle=c.b;ctx.lineWidth=1.9;ctx.stroke(body);
+ ctx.shadowBlur=10;ctx.fillStyle=c.a;
+ for(const x of [-9,9]){ctx.beginPath();ctx.ellipse(x,-12,4,2.4,x*.035,0,TAU);ctx.fill();}
+ ctx.shadowBlur=0;ctx.restore();
+}
+function particles(t,c,cx,cy) {
+ for(const m of motes){
+   const a=m.angle+t*m.speed*(m.depth>.5?1:-1);
+   const r=m.radius+8*Math.sin(t*.8+m.phase);
+   const x=cx+Math.cos(a)*r, y=cy+Math.sin(a)*r*.69;
+   const alpha=(.15+.62*(.5+.5*Math.sin(t*2+m.phase)))*(.3+.7*m.depth);
+   ctx.globalAlpha=alpha;ctx.fillStyle=m.depth>.65?c.a:c.b;
+   ctx.beginPath();ctx.arc(x,y,m.size,0,TAU);ctx.fill();
+ }
+ ctx.globalAlpha=1;
+}
+function drawCode(t,c) {
+ const x=28,y=648,w=484,h=248;
+ round(x,y,w,h,13,'#0c1211','#31463b');
+ ctx.fillStyle=c.a;ctx.beginPath();ctx.arc(x+16,y+17,3.8,0,TAU);ctx.fill();
+ text('index.html  /  pose()',x+29,y+21,11,'#a1c0ae');
+ const count=Math.floor(28+t*43), full=sourceLines.join('\n');
+ const shown=full.slice(0,Math.min(full.length,count)).split('\n');
+ const lh=20,start=y+48;
+ shown.forEach((s,i)=>{
+   text(String(i+1).padStart(2,'0'),x+16,start+i*lh,12,'#61796b');
+   const chunks=s.split(/(function|const|return|Math|\b\d+(?:\.\d+)?\b)/g);
+   let pos=x+46;
+   for(const chunk of chunks){
+     const col=/^(function|const|return)$/.test(chunk)?c.b:chunk==='Math'?c.a:/^\d/.test(chunk)?'#f2c99e':'#d8e9dc';
+     text(chunk,pos,start+i*lh,14,col);pos+=ctx.measureText(chunk).width;
+   }
+ });
+ if(Math.floor(t*2)%2===0&&count<full.length){
+   ctx.font='400 14px monospace';let s=shown.at(-1)||'';
+   ctx.fillStyle=c.a;ctx.fillRect(x+46+ctx.measureText(s).width,start+(shown.length-1)*lh-12,7,15);
+ }
+}
+function draw(time) {
+ const c=palettes[ui.palette.value];
+ const code=ui.showCode.checked, t=time*Number(ui.speed.value);
+ const cy=code?365:468, cx=270;
+ ctx.setTransform(2,0,0,2,0,0);
+ ctx.fillStyle=c.bg;ctx.fillRect(0,0,W,H);
+ const haze=ctx.createRadialGradient(cx,cy,20,cx,cy,350);haze.addColorStop(0,c.glow);haze.addColorStop(1,c.bg);
+ ctx.fillStyle=haze;ctx.fillRect(0,0,W,H);
+ // Instrument-like orbital grid, with subtle moving arcs.
+ for(let r=65;r<=230;r+=55)ring(cx,cy,r,c.a+'19',[2,7]);
+ ctx.save();ctx.translate(cx,cy);ctx.rotate(t*.12);
+ for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(0,0,180+i*22,i*2.1,i*2.1+.72);ctx.strokeStyle=c.b+'65';ctx.lineWidth=1.2;ctx.stroke();}
+ ctx.restore();
+ particles(t,c,cx,cy);
+ text('ASCENSO SIN CENSURA',28,43,12,c.a,600);
+ line(28,57,512,57,c.a+'50');
+ text('NEON BAT',26,111,46,'#f1f6f1',800,'system-ui');
+ text('GENERATIVE ART  /  001',30,137,12,'#a9bdb0');
+ bat(t,c,cx,cy);
+ // Synthetic sine waves: visual motion, not audio.
+ const waveY=code?593:766;
+ for(let j=0;j<3;j++){
+   ctx.beginPath();ctx.strokeStyle=(j===0?c.a:c.b)+(j===0?'aa':'75');ctx.lineWidth=j===0?1.4:1;
+   for(let x=28;x<=512;x+=3){
+     const envelope=Math.sin((x-28)/484*Math.PI);
+     const y=waveY+j*9+Math.sin(x*.038-t*3.1+j*.7)*envelope*(9+j*4);
+     if(x===28)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+   }ctx.stroke();
+ }
+ if(code) drawCode(time,c);
+ line(28,921,512,921,c.a+'45');
+ text('CANVAS 2D / JAVASCRIPT',28,941,10,'#a9bdb0');
+ ctx.textAlign='right';text('CREATIVE CODING',512,941,10,c.a);ctx.textAlign='left';
+}
+function tick(now) {
+ if(last===null)last=now;
+ if(!paused)elapsed+=Math.min(now-last,100)/1000;
+ last=now;draw(elapsed);
+ if(recording && now-recordStarted>=15000 && recorder.state==='recording')recorder.stop();
+ requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+ui.speed.oninput=()=>ui.speedValue.textContent=Number(ui.speed.value).toFixed(1).replace('.',',')+'×';
+ui.restart.onclick=()=>{elapsed=0;paused=false;last=null;ui.pause.textContent='Pausar';};
+ui.pause.onclick=()=>{paused=!paused;ui.pause.textContent=paused?'Continuar':'Pausar';};
+function lock(flag) {
+ for(const key of ['palette','speed','showCode','restart','pause','record'])ui[key].disabled=flag;
+}
+ui.record.onclick=()=>{
+ if(!canvas.captureStream||!window.MediaRecorder){ui.status.textContent='Grabación no disponible: prueba Chrome o Edge actualizado.';return;}
+ const stream=canvas.captureStream(30);
+ const formats=['video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+ const mime=formats.find(m=>MediaRecorder.isTypeSupported(m));
+ let chunks=[];
+ try{
+   recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6500000}:{videoBitsPerSecond:6500000});
+   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+   recorder.onstop=()=>{
+     recording=false;lock(false);stream.getTracks().forEach(track=>track.stop());
+     if(!chunks.length){ui.status.textContent='No se generó vídeo. Intenta de nuevo.';return;}
+     const actual=recorder.mimeType||chunks[0].type;
+     const blob=new Blob(chunks,{type:actual}),ext=actual.includes('mp4')?'mp4':'webm';
+     if(downloadedURL)URL.revokeObjectURL(downloadedURL);
+     downloadedURL=URL.createObjectURL(blob);
+     const a=document.createElement('a');a.href=downloadedURL;a.download='asc-neon-bat.'+ext;
+     a.click();ui.status.textContent='Vídeo preparado (.'+ext+'). Si no aparece, revisa las descargas.';
+   };
+   recorder.onerror=()=>{recording=false;lock(false);stream.getTracks().forEach(track=>track.stop());ui.status.textContent='Error al grabar. Prueba otro navegador.';};
+   elapsed=0;last=null;paused=false;ui.pause.textContent='Pausar';draw(0);
+   recorder.start();recordStarted=performance.now();recording=true;lock(true);
+   ui.status.textContent='Grabando 15 segundos… mantén la pestaña visible.';
+ }catch(error){stream.getTracks().forEach(track=>track.stop());ui.status.textContent='No se pudo iniciar la grabación. '+error.message;}
+};
+// Cleanup the temporary download URL when leaving the page.
+window.addEventListener('pagehide',()=>{if(downloadedURL)URL.revokeObjectURL(downloadedURL);});
+</script>
+</body></html>
